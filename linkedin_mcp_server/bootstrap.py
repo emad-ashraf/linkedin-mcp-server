@@ -4164,6 +4164,25 @@ async def _try_auto_import_session(ctx: Context | None = None) -> bool:
         set_headless(prev_headless)
 
 
+def _unattended_http() -> bool:
+    from linkedin_mcp_server.config import configured_server
+
+    server = configured_server()
+    return (
+        server is not None
+        and process_role() is ServerRole.DIRECT
+        and server.transport == "streamable-http"
+        and not is_loopback_host(server.host)
+    )
+
+
+def _require_operator_login() -> NoReturn:
+    raise AuthenticationBootstrapFailedError(
+        "LinkedIn requires an operator to reconnect on the server. "
+        "Automatic login is disabled for remote requests."
+    )
+
+
 async def _start_login_if_needed(
     ctx: Context | None = None, *, superseded_by: str | None | object = UNGUARDED
 ) -> None:
@@ -4182,6 +4201,10 @@ async def _start_login_if_needed(
             # scraped and the client may run the call again once it has signed in.
             nothing_ran_yet=True,
         )
+
+    # A remote request must not rotate a profile or start an interactive login.
+    if _unattended_http():
+        _require_operator_login()
 
     # Imported here, like the other core exceptions in this module, to keep
     # bootstrap out of the config -> core import cycle.
@@ -4424,6 +4447,8 @@ def _raise_if_auth_quiescent() -> None:
         _auth_quiescent = False
         _auth_quiescent_generation = None
         return
+    if _unattended_http():
+        _require_operator_login()
     raise AuthStaleOnOwnerError(
         "The shared LinkedIn browser's session stopped working, and it cannot "
         "sign in by itself. Retry this tool: the client will open a login "
@@ -4486,6 +4511,13 @@ async def invalidate_auth_and_trigger_relogin(
             "cannot sign in by itself. Retry this tool: the client will open a "
             "login window."
         )
+
+    if _unattended_http():
+        generation = stale_generation if isinstance(stale_generation, str) else None
+        if stale_generation is UNGUARDED:
+            generation = current_login_generation()
+        go_auth_quiescent(generation)
+        _require_operator_login()
 
     logger.warning("Invalidating stale auth state and triggering re-login")
     async with _lock:

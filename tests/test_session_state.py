@@ -1176,3 +1176,48 @@ class TestContainerDetection:
         monkeypatch.setattr(state, "_MOUNTINFO_PROBES", (mountinfo,))
 
         assert state._is_container_runtime() is True
+
+
+def test_bounded_quarantines_keep_latest_rollback(isolate_profile_dir, monkeypatch):
+    profile = isolate_profile_dir
+    foreign = profile.parent / "invalid-state-unrelated"
+    foreign.mkdir()
+    link = profile.parent / "invalid-state-2020-01-01T00-00-00Z-00000000"
+    link.symlink_to(foreign, target_is_directory=True)
+    monkeypatch.setenv("LINKEDIN_MCP_QUARANTINE_LIMIT", "5")
+    for _ in range(100):
+        _seed_session(profile)
+        latest = rotate_source_profile(profile)
+        assert latest is not None and latest.is_dir()
+    assert len([d for d in quarantine_dirs(profile) if d not in {foreign, link}]) == 5
+    assert foreign.is_dir() and link.is_symlink()
+    assert restore_source_profile(latest, profile)
+    assert (profile / "Local State").exists()
+
+
+def test_failed_replacements_share_the_quarantine_limit(
+    isolate_profile_dir, monkeypatch
+):
+    profile = isolate_profile_dir
+    _seed_session(profile, machine_id="working")
+    monkeypatch.setenv("LINKEDIN_MCP_QUARANTINE_LIMIT", "2")
+    for _ in range(10):
+        backup = rotate_source_profile(profile)
+        assert backup is not None
+        profile.mkdir()
+        (profile / "Local State").write_text("partial")
+        assert restore_source_profile(backup, profile)
+        assert "working" in (profile / "Local State").read_text()
+        assert len(quarantine_dirs(profile)) <= 2
+
+
+@pytest.mark.parametrize("limit", [None, "0", "-1", "invalid"])
+def test_quarantine_pruning_requires_a_positive_limit(
+    isolate_profile_dir, monkeypatch, limit
+):
+    if limit is not None:
+        monkeypatch.setenv("LINKEDIN_MCP_QUARANTINE_LIMIT", limit)
+    for _ in range(6):
+        _seed_session(isolate_profile_dir)
+        rotate_source_profile(isolate_profile_dir)
+    assert len(quarantine_dirs(isolate_profile_dir)) == 6

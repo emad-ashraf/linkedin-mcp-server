@@ -10255,3 +10255,43 @@ class TestTheAutomaticPathCarriesWhatItObserved:
         default = inspect.signature(interactive_login).parameters["superseded_by"]
 
         assert default.default is UNGUARDED
+
+
+async def test_unattended_http_waits_for_explicit_login(
+    isolate_profile_dir, monkeypatch
+):
+    from linkedin_mcp_server import bootstrap
+    from linkedin_mcp_server.config import set_config
+
+    config = _auto_import_config(
+        flag=False, transport="streamable-http", host="0.0.0.0"
+    )
+    set_config(config)
+    initialize_bootstrap("managed")
+    monkeypatch.setattr(bootstrap, "_uses_custom_chrome", lambda: True)
+
+    async def blocked_requests():
+        for _ in range(100):
+            with pytest.raises(AuthenticationBootstrapFailedError, match="operator"):
+                await ensure_tool_ready_or_raise("get_my_profile")
+        assert get_bootstrap_state().login_task is None
+
+    profile = isolate_profile_dir
+    profile.mkdir(parents=True, exist_ok=True)
+    sentinel = profile / "Local State"
+    sentinel.write_text("preserve")
+    await blocked_requests()
+
+    _make_auth_ready(profile)
+    await ensure_tool_ready_or_raise("get_my_profile")
+    with pytest.raises(AuthenticationBootstrapFailedError, match="operator"):
+        await invalidate_auth_and_trigger_relogin(stale_generation="gen-1")
+    await blocked_requests()
+    assert sentinel.read_text() == "preserve"
+    assert not list(profile.parent.glob("invalid-state-*"))
+
+    state = source_state_path(profile)
+    data = json.loads(state.read_text())
+    data["login_generation"] = "gen-2"
+    state.write_text(json.dumps(data))
+    await ensure_tool_ready_or_raise("get_my_profile")

@@ -612,6 +612,20 @@ uvx mcp-server-linkedin@latest --log-level DEBUG
 uvx mcp-server-linkedin@latest --transport streamable-http --host 127.0.0.1 --port 8080 --path /mcp
 ```
 
+When the direct HTTP server listens on a non-loopback address, requests cannot
+open an interactive sign-in window or retire a failed profile. Stop polling
+on an authentication error. An operator must use `--login` on the same profile
+from an interactive session. A successful new login lets the server resume.
+Keep the listener private and authenticate clients separately. This safeguard
+only controls login attempts. It does not grant or restrict access to tools.
+
+To limit retained session backups, set `LINKEDIN_MCP_QUARANTINE_LIMIT=5` for
+the process that performs **explicit login**. After a successful rotation the
+provider keeps the current rollback and up to four older backups in the claimed
+root. This includes incomplete profiles parked during rollback. Older
+provider-created backups are deleted. Leave the variable unset to
+preserve them. The setting does not clean up idle directories in the background.
+
 Runtime server logs are emitted by FastMCP/Uvicorn.
 
 Tool calls are serialized to protect the shared LinkedIn browser session, both

@@ -1084,8 +1084,37 @@ def rotate_source_profile(
         except OSError:
             _restore(backup_dir, moved)
             raise
+        # Keep the just-created rollback even if the host clock moved backwards.
+        _prune_retired_sessions(profile_dir, backup_dir)
         logger.info("Retired previous session to %s", backup_dir)
         return backup_dir
+
+
+def _prune_retired_sessions(profile_dir: Path, latest: Path) -> None:
+    """Opt-in retention, under the same profile lock as the completed rotation."""
+    raw = os.getenv("LINKEDIN_MCP_QUARANTINE_LIMIT", "")
+    if not re.fullmatch(r"[1-9][0-9]{0,5}", raw):
+        return
+    try:
+        previous = sorted(
+            (path.stat().st_mtime_ns, path)
+            for path in quarantine_dirs(profile_dir)
+            if path not in (latest, profile_dir)
+            and not path.is_symlink()
+            and re.fullmatch(
+                r"invalid-state-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\dZ-[a-f0-9]{8}(?:-superseded)?",
+                path.name,
+            )
+        )
+        for _, path in previous[: max(0, len(previous) + 1 - int(raw))]:
+            if path.is_symlink() or canonical(path) != path:
+                continue
+            try:
+                shutil.rmtree(path)
+            except OSError:
+                logger.warning("Unable to prune a retired LinkedIn session")
+    except OSError:
+        logger.warning("Unable to list retired LinkedIn sessions")
 
 
 def _restore(backup_dir: Path, targets: list[Path]) -> None:
