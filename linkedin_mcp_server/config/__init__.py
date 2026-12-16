@@ -16,6 +16,11 @@ logger = logging.getLogger(__name__)
 _config: AppConfig | None = None
 
 
+def configured_server() -> ServerConfig | None:
+    """Return an already configured server without parsing an embedding CLI's arguments."""
+    return _config.server if _config is not None else None
+
+
 def get_config() -> AppConfig:
     """Get the application configuration, initializing it if needed."""
     global _config
@@ -55,6 +60,7 @@ __all__ = [
     "AppConfig",
     "BrowserConfig",
     "ServerConfig",
+    "configured_server",
     "get_config",
     "reset_config",
     "set_config",
