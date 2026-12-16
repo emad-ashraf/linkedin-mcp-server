@@ -161,6 +161,12 @@ uvx mcp-server-linkedin@latest --log-level DEBUG
 uvx mcp-server-linkedin@latest --transport streamable-http --host 127.0.0.1 --port 8080 --path /mcp
 ```
 
+When a direct HTTP server listens on a non-loopback address, a tool request
+cannot start interactive sign-in or rotate a stale profile. Pause polling if
+the server asks for operator login. Use `--login` in an interactive session
+with the same profile, then retry after sign-in succeeds. Keep this listener
+private and authenticate clients separately. This safeguard only controls login.
+
 Runtime server logs are emitted by FastMCP/Uvicorn.
 
 Tool calls are serialized to protect the shared LinkedIn browser session, both
