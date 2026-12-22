@@ -13,6 +13,7 @@ import pytest
 from linkedin_mcp_server.core.exceptions import (
     AuthenticationError,
     ProxyConnectionError,
+    SecurityChallengeError,
     RateLimitError,
 )
 from linkedin_mcp_server.scraping import session as session_module
@@ -36,6 +37,32 @@ def _recorders_removed(page) -> list:
 
 
 class TestNavigationDiagnostics:
+    async def test_challenge_never_retries_or_traces_the_page(self, mock_page):
+        navigator = PageNavigator(ScrapingSession(mock_page))
+
+        async def checkpoint(*args, **kwargs):
+            navigate(
+                mock_page, "https://www.linkedin.com/checkpoint/challenge/?private=1"
+            )
+
+        mock_page.goto = AsyncMock(side_effect=checkpoint)
+        with (
+            patch("linkedin_mcp_server.scraping.navigation.record_page_trace") as trace,
+            patch(
+                "linkedin_mcp_server.scraping.navigation.resolve_remember_me_prompt"
+            ) as repair,
+            pytest.raises(SecurityChallengeError) as failure,
+        ):
+            await navigator._goto_with_auth_checks(
+                "https://www.linkedin.com/in/testuser/"
+            )
+        assert "private" not in str(failure.value)
+        mock_page.goto.assert_awaited_once()
+        repair.assert_not_awaited()
+        assert [call.args[1] for call in trace.await_args_list] == [
+            "extractor-before-goto"
+        ]
+
     async def test_goto_with_auth_checks_clicks_remember_me_and_retries(
         self, mock_page
     ):
@@ -162,7 +189,7 @@ class TestNavigationDiagnostics:
         the same value at dispatch time.
         """
         navigator = PageNavigator(ScrapingSession(mock_page))
-        checkpoint = "https://www.linkedin.com/checkpoint/challenge/"
+        checkpoint = "https://www.linkedin.com/feed/"
 
         async def goto_then_fail(*args, **kwargs):
             navigate(mock_page, checkpoint)

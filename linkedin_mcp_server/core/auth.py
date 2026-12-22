@@ -45,6 +45,21 @@ _MANUAL_LOGIN_STATUS_INTERVAL_SECONDS = 30
 _AUTH_COOKIE_URL = "https://www.linkedin.com/feed/"
 
 
+def is_security_challenge_url(url: str) -> bool:
+    """Whether a LinkedIn URL is an interactive security-verification route."""
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if host != "linkedin.com" and not host.endswith(".linkedin.com"):
+        return False
+    path = parsed.path.lower()
+    if path.rstrip("/") == "/checkpoint/lg/login-submit":
+        return False
+    return any(
+        path == prefix or path.startswith(f"{prefix}/")
+        for prefix in ("/checkpoint", "/challenge", "/uas/consumer-email-challenge")
+    )
+
+
 async def is_logged_in(page: Page) -> bool:
     """Check if currently logged in to LinkedIn.
 
@@ -120,6 +135,8 @@ async def _detect_auth_barrier(
     """Detect LinkedIn auth/account-picker barriers on the current page."""
     try:
         current_url = page.url
+        if is_security_challenge_url(current_url):
+            return "auth blocker URL: LinkedIn security verification"
         if _is_auth_blocker_url(current_url):
             return f"auth blocker URL: {current_url}"
 

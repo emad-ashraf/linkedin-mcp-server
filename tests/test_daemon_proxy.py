@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from functools import partial
 from typing import Any
@@ -37,6 +37,14 @@ from linkedin_mcp_server.daemon_proxy import (
     DaemonProxyBackend,
     create_proxy_provider,
 )
+from linkedin_mcp_server.core.exceptions import (
+    AuthenticationError,
+    ProfileNotFoundError,
+    RateLimitError,
+    ScrapingError,
+    SecurityChallengeError,
+)
+from linkedin_mcp_server.outcomes import OUTCOME_KEY, OutcomeMiddleware
 
 
 def _backend(attachment: Attachment, tmp_path: Path) -> DaemonProxyBackend:
@@ -703,6 +711,40 @@ class TestServingTheOwnersTools:
         assert result.structured_content == {"the": "structured half"}
         assert any("the text half" in getattr(c, "text", "") for c in result.content)
 
+    @pytest.mark.parametrize(
+        ("error_factory", "code"),
+        [
+            (
+                lambda: SecurityChallengeError("account verification required"),
+                "challenge_required",
+            ),
+            (lambda: AuthenticationError("sign in again"), "reauth_required"),
+            (lambda: RateLimitError("wait before retrying"), "rate_limited"),
+            (lambda: ProfileNotFoundError("the member is gone"), "not_found"),
+            (lambda: TimeoutError("the provider deadline expired"), "timeout"),
+            (lambda: ScrapingError("the provider response failed"), "provider_error"),
+        ],
+    )
+    async def test_a_round_trip_preserves_every_typed_provider_outcome(
+        self, error_factory: Callable[[], Exception], code: str
+    ):
+        owner = FastMCP("owner", mask_error_details=True)
+        owner.add_middleware(OutcomeMiddleware())
+
+        @owner.tool
+        async def failing() -> str:
+            raise error_factory()
+
+        proxy = FastMCP("proxy", providers=[ProxyProvider(lambda: ProxyClient(owner))])
+
+        async with Client(proxy) as client:
+            result = await client.call_tool("failing", {}, raise_on_error=False)
+
+        assert result.is_error is True
+        assert result.meta == {OUTCOME_KEY: {"v": 1, "code": code}}
+        text = "\n".join(getattr(content, "text", "") for content in result.content)
+        assert text not in ("", "Error calling tool 'failing'")
+
     async def test_the_owners_tool_schema_survives_the_hop(self):
         # A client picks tools by title and annotations, so losing them changes
         # which tool an agent chooses even though every call still works.
@@ -1176,10 +1218,11 @@ class TestRecoveringThroughTheWholeProxy:
         )
 
         async with Client(self._proxy(backend)) as client:
-            # Reported rather than repeated. The text is the server's masked one,
-            # so what is pinned here is that the call failed, not how it read.
-            with pytest.raises(Exception, match="send_connection_request"):
-                await client.call_tool("send_connection_request", {})
+            result = await client.call_tool(
+                "send_connection_request", {}, raise_on_error=False
+            )
+            assert result.is_error
+            assert result.meta == {OUTCOME_KEY: {"v": 1, "code": "provider_error"}}
 
         assert ran == 0, "a call that may already have run was sent again"
         assert elections() == 1

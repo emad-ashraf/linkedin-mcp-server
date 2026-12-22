@@ -12,9 +12,14 @@ import re
 from linkedin_mcp_server.core.auth import (
     detect_auth_barrier,
     detect_auth_barrier_quick,
+    is_security_challenge_url,
     resolve_remember_me_prompt,
 )
-from linkedin_mcp_server.core.exceptions import AuthenticationError, RateLimitError
+from linkedin_mcp_server.core.exceptions import (
+    AuthenticationError,
+    RateLimitError,
+    SecurityChallengeError,
+)
 from linkedin_mcp_server.core.humanize import humanize_after_nav
 from linkedin_mcp_server.core.proxy_errors import (
     raise_if_proxy_error,
@@ -39,6 +44,19 @@ from linkedin_mcp_server.scraping.rate_limit import (
 from linkedin_mcp_server.scraping.session import ScrapingSession
 
 logger = logging.getLogger(__name__)
+
+
+def _confirmed_auth_barrier(current_url: str) -> Exception:
+    if is_security_challenge_url(current_url):
+        return SecurityChallengeError(
+            "LinkedIn requires interactive security verification. Complete the "
+            "checkpoint, captcha, or identity challenge before continuing."
+        )
+    return AuthenticationError(
+        "LinkedIn requires interactive re-authentication. "
+        "Run with --login and complete the account selection/sign-in flow."
+    )
+
 
 WaitUntil = Literal["commit", "domcontentloaded", "load", "networkidle"]
 
@@ -162,13 +180,10 @@ class PageNavigator:
             redact_private_navigation_value(url),
             barrier,
         )
-        message = (
-            "LinkedIn requires interactive re-authentication. "
-            "Run with --login and complete the account selection/sign-in flow."
-        )
+        error = _confirmed_auth_barrier(self._session.page.url)
         if navigation_error is not None:
-            raise AuthenticationError(message) from redacted_copy(navigation_error)
-        raise AuthenticationError(message)
+            raise error from redacted_copy(navigation_error)
+        raise error
 
     async def _refusal_was_a_rate_limit(self) -> bool:
         """Read the status off the error page Chromium left in the tab.
@@ -269,6 +284,8 @@ class PageNavigator:
                 await stabilize_navigation(
                     f"goto {redact_private_navigation_value(url)}", logger
                 )
+                if is_security_challenge_url(page.url):
+                    raise _confirmed_auth_barrier(page.url)
                 # A little cursor entropy after each load: a frozen mouse across
                 # navigations is a cheap bot tell. Best-effort, never fatal.
                 await humanize_after_nav(page)
@@ -277,6 +294,8 @@ class PageNavigator:
                     "extractor-after-goto",
                     extra={"target_url": url, "wait_until": wait_until},
                 )
+            except SecurityChallengeError:
+                raise
             except Exception as exc:
                 # Ahead of the traces below: they record the raw exception text,
                 # which for a proxy failure can quote the proxy URL and land a
@@ -295,6 +314,8 @@ class PageNavigator:
                     # that logs it.
                     error = await self._rate_limit_error(url, retry_after=None)
                     raise error from None
+                if is_security_challenge_url(page.url):
+                    raise _confirmed_auth_barrier(page.url)
                 if allow_remember_me and await resolve_remember_me_prompt(page):
                     await stabilize_navigation(
                         f"remember-me resolution for {redact_private_navigation_value(url)}",
@@ -365,6 +386,8 @@ class PageNavigator:
             if not barrier:
                 return
 
+            if is_security_challenge_url(page.url):
+                raise _confirmed_auth_barrier(page.url)
             if allow_remember_me and await resolve_remember_me_prompt(page):
                 await stabilize_navigation(
                     f"remember-me retry for {redact_private_navigation_value(url)}",
@@ -393,10 +416,7 @@ class PageNavigator:
                 redact_private_navigation_value(url),
                 barrier,
             )
-            raise AuthenticationError(
-                "LinkedIn requires interactive re-authentication. "
-                "Run with --login and complete the account selection/sign-in flow."
-            )
+            raise _confirmed_auth_barrier(page.url)
         finally:
             unregister_navigation_listener()
 

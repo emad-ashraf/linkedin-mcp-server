@@ -132,6 +132,10 @@ async def record_page_trace(
     step_id = next(_TRACE_COUNTER)
     slug = _slugify_step(step) or "step"
     raw_page_url = getattr(page, "url", "")
+    from linkedin_mcp_server.core.auth import is_security_challenge_url
+
+    if is_security_challenge_url(raw_page_url):
+        return
     safe_extra = redact_private_navigation_value(extra or {})
     private_navigation = is_private_linkedin_navigation_url(raw_page_url) or (
         safe_extra != (extra or {})
