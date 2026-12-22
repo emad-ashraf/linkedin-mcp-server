@@ -131,10 +131,7 @@ async def detect_rate_limit(page: Page) -> None:
     # Check URL for security challenges
     current_url = page.url
     if is_security_challenge_url(current_url):
-        raise SecurityChallengeError(
-            "LinkedIn security checkpoint detected. "
-            "Complete the interactive identity verification before continuing."
-        )
+        raise SecurityChallengeError()
     if "linkedin.com/authwall" in current_url:
         # An authwall is not recorded: it is the session having ended, not
         # LinkedIn throttling it, and a pause would only delay the re-login.

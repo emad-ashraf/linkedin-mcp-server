@@ -27,7 +27,11 @@ class AuthenticationError(LinkedInScraperException):
 class SecurityChallengeError(LinkedInScraperException):
     """LinkedIn requires interactive identity or account verification."""
 
-    pass
+    def __init__(self) -> None:
+        # Browser details must never become error text, even on stderr.
+        super().__init__(
+            "LinkedIn security checkpoint detected. Complete interactive verification."
+        )
 
 
 class RateLimitError(LinkedInScraperException):

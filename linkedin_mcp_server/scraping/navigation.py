@@ -48,10 +48,7 @@ logger = logging.getLogger(__name__)
 
 def _confirmed_auth_barrier(current_url: str) -> Exception:
     if is_security_challenge_url(current_url):
-        return SecurityChallengeError(
-            "LinkedIn requires interactive security verification. Complete the "
-            "checkpoint, captcha, or identity challenge before continuing."
-        )
+        return SecurityChallengeError()
     return AuthenticationError(
         "LinkedIn requires interactive re-authentication. "
         "Run with --login and complete the account selection/sign-in flow."

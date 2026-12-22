@@ -715,7 +715,7 @@ class TestServingTheOwnersTools:
         ("error_factory", "code"),
         [
             (
-                lambda: SecurityChallengeError("account verification required"),
+                SecurityChallengeError,
                 "challenge_required",
             ),
             (lambda: AuthenticationError("sign in again"), "reauth_required"),

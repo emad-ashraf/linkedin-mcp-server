@@ -42,7 +42,7 @@ def _text(result: ToolResult) -> str:
 @pytest.mark.parametrize(
     ("error", "code"),
     [
-        (SecurityChallengeError("verify the account"), "challenge_required"),
+        (SecurityChallengeError(), "challenge_required"),
         (AuthenticationError("the session ended"), "reauth_required"),
         (RateLimitError("slow down"), "rate_limited"),
         (ProfileNotFoundError("missing member"), "not_found"),
@@ -67,7 +67,7 @@ async def test_each_provider_failure_has_exact_versioned_metadata(
     assert result.meta == {OUTCOME_KEY: {"v": 1, "code": code}}
     assert _text(result)
     if code == "challenge_required":
-        assert "verify the account" not in _text(result)
+        assert _text(result) == "LinkedIn requires interactive security verification."
 
 
 async def test_classification_walks_middleware_wrapper_causes():
@@ -172,7 +172,7 @@ async def test_fastmcp_owned_tool_deadline_is_a_timeout_outcome():
 
 WIRE_ERROR_CASES: tuple[tuple[Callable[[], Exception], str], ...] = (
     (
-        lambda: SecurityChallengeError("account verification required"),
+        SecurityChallengeError,
         "challenge_required",
     ),
     (lambda: AuthenticationError("sign in again"), "reauth_required"),
@@ -218,7 +218,7 @@ app = FastMCP("test", mask_error_details=True)
 app.add_middleware(OutcomeMiddleware())
 @app.tool
 async def read() -> str:
-    raise SecurityChallengeError("private-account?token=private-query")
+    raise SecurityChallengeError()
 app.run(transport="stdio")
 """
     async with Client(

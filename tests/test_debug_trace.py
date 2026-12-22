@@ -152,3 +152,16 @@ def test_safe_source_profile_dir_ignores_generic_env_fallback(monkeypatch):
     )
 
     assert _safe_source_profile_dir() == Path("~/.linkedin-mcp/profile").expanduser()
+
+
+@pytest.mark.asyncio
+async def test_checkpoint_trace_skips_screenshot_body_and_url(monkeypatch, tmp_path):
+    monkeypatch.setenv("USER_DATA_DIR", str(tmp_path / "profile"))
+    page = MagicMock()
+    page.url = "https://www.linkedin.com/checkpoint/challenge/?session=private"
+    page.title = AsyncMock()
+    page.screenshot = AsyncMock()
+    await record_page_trace(page, "verification")
+    page.title.assert_not_awaited()
+    page.screenshot.assert_not_awaited()
+    assert not list(tmp_path.rglob("trace.jsonl"))
